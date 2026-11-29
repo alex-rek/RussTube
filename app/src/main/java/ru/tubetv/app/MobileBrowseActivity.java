@@ -833,7 +833,8 @@ public final class MobileBrowseActivity extends Activity {
             }
             for (TvChannelStore.Entry entry : TvChannelStore.visible(this, tvSource()))
                 baseItems.add(entry.video());
-            if (!TvChannelStore.initialDiscoveryDone(this, tvSource())) {
+            if (!TvChannelStore.initialDiscoveryDone(this, tvSource())
+                    && MobileBrowsePreferences.sourceEnabled(this, tvSource())) {
                 TvChannelStore.markInitialDiscovery(this, tvSource());
                 refreshTvChannels(null);
             }

@@ -10,7 +10,9 @@ import java.net.URI;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -121,10 +123,11 @@ final class TvChannelStore {
     }
 
     private static String discoveryKey(String source) {
-        // Earlier catalogs stripped thumbnail query parameters required by VK and OK CDNs.
-        // Refresh those catalogs once on upgrade without discarding saved channel settings.
-        return "VK VIDEO".equals(source) || "OK".equals(source)
-                ? "discovered_" + source + "_images_v3" : "discovered_" + source;
+        // Rediscover expanded platform catalogs once without discarding saved settings.
+        if ("RUTUBE".equals(source)) return "discovered_RUTUBE_full_catalog_v2";
+        if ("VK VIDEO".equals(source) || "OK".equals(source))
+            return "discovered_" + source + "_expanded_v4";
+        return "discovered_" + source;
     }
 
     static synchronized int merge(Context context, List<VideoItem> found) {
@@ -136,12 +139,21 @@ final class TvChannelStore {
 
     static int mergeEntries(List<Entry> entries, List<VideoItem> found) {
         int changed = 0;
+        Map<String, Integer> channelCounts = new HashMap<>();
+        for (VideoItem item : found) {
+            if (!item.isLive || item.channelId.isEmpty()) continue;
+            String key = item.source + "\n" + item.channelId;
+            Integer count = channelCounts.get(key);
+            channelCounts.put(key, count == null ? 1 : count + 1);
+        }
         for (VideoItem item : found) {
             if (!item.isLive) continue;
             Entry incoming = fromVideo(item);
             if (incoming == null) continue;
             Entry existing = find(entries, incoming.source, incoming.id);
-            if (existing == null && !incoming.channelId.isEmpty()) {
+            if (existing == null && !incoming.channelId.isEmpty()
+                    && Integer.valueOf(1).equals(channelCounts.get(
+                            incoming.source + "\n" + incoming.channelId))) {
                 Entry only = null;
                 int matches = 0;
                 for (Entry entry : entries) if (entry.source.equals(incoming.source)

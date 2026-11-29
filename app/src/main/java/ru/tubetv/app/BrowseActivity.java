@@ -707,10 +707,10 @@ public final class BrowseActivity extends Activity {
                         TvChannelStore.merge(this, previouslySaved);
                     }
                     rebuildBaseItems();
-                    if (!TvChannelStore.initialDiscoveryDone(this, tvSource())) {
+                    if (!TvChannelStore.initialDiscoveryDone(this, tvSource())
+                            && MobileBrowsePreferences.sourceEnabled(this, tvSource())) {
                         TvChannelStore.markInitialDiscovery(this, tvSource());
-                        if (MobileBrowsePreferences.sourceEnabled(this, tvSource()))
-                            refreshTvChannels(null);
+                        refreshTvChannels(null);
                     }
                     break;
                 }

@@ -18,6 +18,7 @@ import java.util.Set;
 
 final class VkWebClient {
     private static final int LIMIT = 12;
+    private static final int LIVE_LIMIT = 40;
     private static final int MAX_PAGES = 4;
     private static final int TIMEOUT_MS = 10_000;
     private static final String CLIENT_ID = "52461373";
@@ -82,6 +83,7 @@ final class VkWebClient {
 
     private int searchPages(String query, int minWidth, int thumbnailWidth,
                             PageListener listener, boolean liveOnly) throws Exception {
+        int limit = liveOnly ? LIVE_LIMIT : LIMIT;
         String address = "https://api.vkvideo.ru/method/catalog.getVideoSearchWeb2"
                 + "?v=" + API_VERSION
                 + "&client_id=" + CLIENT_ID
@@ -95,13 +97,13 @@ final class VkWebClient {
         int total = 0;
         int pages = 0;
         String previousNext = "";
-        while (response != null && total < LIMIT && pages++ < MAX_PAGES
+        while (response != null && total < limit && pages++ < MAX_PAGES
                 && !Thread.currentThread().isInterrupted()) {
-            List<VideoItem> page = parsePage(response, thumbnailWidth, seen, LIMIT - total, liveOnly);
+            List<VideoItem> page = parsePage(response, thumbnailWidth, seen, limit - total, liveOnly);
             total += page.size();
             if (!page.isEmpty() && !listener.onPage(page)) break;
             PageCursor cursor = pageCursor(response);
-            if (cursor == null || cursor.nextFrom.equals(previousNext) || total >= LIMIT) break;
+            if (cursor == null || cursor.nextFrom.equals(previousNext) || total >= limit) break;
             previousNext = cursor.nextFrom;
             String body = "section_id=" + Uri.encode(cursor.sectionId)
                     + "&start_from=" + Uri.encode(cursor.nextFrom);

@@ -11,6 +11,7 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -40,7 +41,19 @@ final class OkClient {
     }
 
     static List<VideoItem> liveCatalog() throws Exception {
-        return liveCatalog("livetv");
+        LinkedHashMap<String, VideoItem> channels = new LinkedHashMap<>();
+        Exception firstError = null;
+        for (String category : new String[]{"livetv", "livemusic", "livenews",
+                "live_entertainment"}) {
+            try {
+                for (VideoItem video : liveCatalog(category))
+                    if (!channels.containsKey(video.pageUrl)) channels.put(video.pageUrl, video);
+            } catch (Exception error) {
+                if (firstError == null) firstError = error;
+            }
+        }
+        if (channels.isEmpty() && firstError != null) throw firstError;
+        return new ArrayList<>(channels.values());
     }
 
     static List<VideoItem> liveCatalog(String category) throws Exception {

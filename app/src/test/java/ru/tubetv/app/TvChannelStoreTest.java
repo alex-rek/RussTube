@@ -61,6 +61,15 @@ public final class TvChannelStoreTest {
         assertEquals(2, catalog.size());
     }
 
+    @Test public void oneBroadcasterCanOwnMultipleTvChannels() {
+        List<TvChannelStore.Entry> catalog = new ArrayList<>();
+        TvChannelStore.mergeEntries(catalog, java.util.Arrays.asList(
+                live(RUTUBE_ID, "Первый канал"), live(NEXT_ID, "Второй канал")));
+        assertEquals(2, catalog.size());
+        assertEquals(0, TvChannelStore.mergeEntries(catalog, java.util.Arrays.asList(
+                live(RUTUBE_ID, "Первый канал"), live(NEXT_ID, "Второй канал"))));
+    }
+
     @Test public void vkAccessKeyChangesKeepOneCatalogIdentity() {
         List<TvChannelStore.Entry> catalog = new ArrayList<>();
         VideoItem first = new VideoItem("VK VIDEO", "Первый", "", "",

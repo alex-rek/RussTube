@@ -5,6 +5,7 @@ import org.json.JSONObject;
 
 import java.net.HttpURLConnection;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -14,6 +15,9 @@ import java.util.regex.Pattern;
 /** Reads currently listed channels instead of keeping stale stream IDs in the APK. */
 final class RutubeTvCatalog {
     private static final String ADDRESS = "https://rutube.ru/feeds/live/";
+    private static final String TV_API = "https://rutube.ru/api/v2/video/stream/tvbroadcastinfo/"
+            + "?alias=all&category=1&per_page=100&tvprogramm=true&page=";
+    private static final int MAX_TV_PAGES = 10;
     private static final String FILMS_ADDRESS = "https://rutube.ru/feeds/movies-serials/";
     private static final String STREAMS_ADDRESS = "https://rutube.ru/feeds/stream/";
     private static final Pattern LIVE_LINK = Pattern.compile(
@@ -22,7 +26,44 @@ final class RutubeTvCatalog {
             "(?<!/live)/video/([0-9a-f]{32})/", Pattern.CASE_INSENSITIVE);
 
     static List<VideoItem> load() throws Exception {
-        return loadPage(ADDRESS, true, false);
+        LinkedHashMap<String, VideoItem> channels = new LinkedHashMap<>();
+        for (int page = 1; page <= MAX_TV_PAGES; page++) {
+            try {
+                JSONObject response = SearchClient.getJson(TV_API + page);
+                if (response.optJSONArray("results") == null)
+                    throw new Exception("RUTUBE ТВ: каталог недоступен");
+                parseTvPage(response, channels);
+                if (!response.optBoolean("has_next", false)) break;
+            } catch (Exception error) {
+                if (channels.isEmpty()) return loadPage(ADDRESS, true, false);
+                break; // Keep channels already loaded if a later page fails.
+            }
+        }
+        return new ArrayList<>(channels.values());
+    }
+
+    static void parseTvPage(JSONObject response, LinkedHashMap<String, VideoItem> channels) {
+        JSONArray results = response.optJSONArray("results");
+        if (results == null) return;
+        for (int i = 0; i < results.length(); i++) {
+            JSONObject item = results.optJSONObject(i);
+            if (item == null || !item.optBoolean("is_livestream")) continue;
+            String id = item.optString("id");
+            if (!id.matches("(?i)[0-9a-f]{32}")) continue;
+            JSONObject author = item.optJSONObject("author");
+            String channelName = author == null ? "" : author.optString("name").trim();
+            // One broadcaster can publish many distinct TV channels.
+            String title = item.optString("title").trim();
+            if (title.isEmpty()) title = channelName;
+            if (title.isEmpty()) continue;
+            String url = "https://rutube.ru/live/video/" + id + "/";
+            String image = item.optString("thumbnail_url");
+            VideoItem video = new VideoItem("RUTUBE", title, "", image, url, url)
+                    .withChannel(author == null ? "" : author.optString("id"), channelName,
+                            author == null ? "" : author.optString("site_url"), true);
+            String key = id.toLowerCase(java.util.Locale.ROOT);
+            if (!channels.containsKey(key)) channels.put(key, video);
+        }
     }
 
     static List<VideoItem> movies() throws Exception {
