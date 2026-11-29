@@ -8,6 +8,7 @@ import android.os.Bundle;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
+import android.view.inputmethod.InputMethodManager;
 import android.webkit.CookieManager;
 import android.webkit.HttpAuthHandler;
 import android.webkit.WebResourceRequest;
@@ -33,6 +34,7 @@ public final class RutubeAccountActivity extends Activity {
     private TextView site;
     private TextView check;
     private TextView signOut;
+    private TextView openPage;
     private CheckBox proxyToggle;
 
     @Override protected void onCreate(Bundle savedState) {
@@ -52,6 +54,10 @@ public final class RutubeAccountActivity extends Activity {
         root.addView(site);
 
         LinearLayout actions = new LinearLayout(this);
+        if (!BuildConfig.MOBILE_VARIANT) {
+            openPage = action("Управлять входом", this::focusAccountPage);
+            actions.addView(openPage, new LinearLayout.LayoutParams(0, dp(52), 1));
+        }
         check = action("Проверить вход", () -> verify(true));
         actions.addView(check, new LinearLayout.LayoutParams(0, dp(52), 1));
         signOut = action("Выйти", this::confirmSignOut);
@@ -71,6 +77,11 @@ public final class RutubeAccountActivity extends Activity {
         root.addView(proxyToggle);
         if (proxy.type == java.net.Proxy.Type.DIRECT) {
             TextView hint = label("Прокси можно настроить в разделе «Сеть».", 12);
+            hint.setTextColor(TvAppearancePreferences.secondary(this));
+            root.addView(hint);
+        }
+        if (!BuildConfig.MOBILE_VARIANT) {
+            TextView hint = label("Пульт: «Управлять входом» → стрелки для выбора, OK для открытия и ввода, Назад для возврата к кнопкам.", 12);
             hint.setTextColor(TvAppearancePreferences.secondary(this));
             root.addView(hint);
         }
@@ -94,6 +105,13 @@ public final class RutubeAccountActivity extends Activity {
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         CookieManager.getInstance().setAcceptCookie(true);
         web.setWebViewClient(new WebViewClient() {
+            @Override public void onPageFinished(WebView view, String url) {
+                if (!BuildConfig.MOBILE_VARIANT) {
+                    view.evaluateJavascript(RutubeTvWebNavigation.FOCUS_STYLE, null);
+                    if (view.hasFocus()) view.evaluateJavascript(
+                            RutubeTvWebNavigation.focusFirst(), null);
+                }
+            }
             @Override public void onPageStarted(WebView view, String url,
                                                 android.graphics.Bitmap favicon) {
                 String host = Uri.parse(url).getHost();
@@ -122,26 +140,55 @@ public final class RutubeAccountActivity extends Activity {
         });
         if (!BuildConfig.MOBILE_VARIANT) {
             web.setFocusable(true);
-            web.setOnKeyListener((view, keyCode, event) -> {
-                int mapped;
-                int meta = event.getMetaState();
-                if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN
-                        || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) mapped = KeyEvent.KEYCODE_TAB;
-                else if (keyCode == KeyEvent.KEYCODE_DPAD_UP
-                        || keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
-                    mapped = KeyEvent.KEYCODE_TAB;
-                    meta |= KeyEvent.META_SHIFT_ON;
-                } else if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER)
-                    mapped = KeyEvent.KEYCODE_ENTER;
-                else return false;
-                return web.dispatchKeyEvent(new KeyEvent(event.getDownTime(), event.getEventTime(),
-                        event.getAction(), mapped, event.getRepeatCount(), meta));
-            });
+            web.setFocusableInTouchMode(true);
         }
         root.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(root);
         loadAccountPage();
-        check.requestFocus();
+        if (openPage != null) openPage.requestFocus();
+        else check.requestFocus();
+    }
+
+    private void focusAccountPage() {
+        if (web == null) return;
+        web.requestFocus();
+        web.evaluateJavascript(RutubeTvWebNavigation.focusFirst(), null);
+    }
+
+    private void moveAccountPageFocus(int keyCode) {
+        if (web == null) return;
+        web.evaluateJavascript(RutubeTvWebNavigation.move(keyCode), result -> {
+            if (web == null || !web.hasFocus()) return;
+            if ("\"exit\"".equals(result)) {
+                if (openPage != null) openPage.requestFocus();
+            } else if ("\"scrollDown\"".equals(result)) {
+                web.scrollBy(0, dp(220));
+            } else if ("\"scrollUp\"".equals(result)) {
+                web.scrollBy(0, -dp(220));
+            }
+        });
+    }
+
+    @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        if (!BuildConfig.MOBILE_VARIANT && web != null && web.hasFocus()) {
+            if (RutubeTvWebNavigation.isDirection(event.getKeyCode())) {
+                if (event.getAction() == KeyEvent.ACTION_DOWN)
+                    moveAccountPageFocus(event.getKeyCode());
+                return true;
+            }
+            if (event.getKeyCode() == KeyEvent.KEYCODE_DPAD_CENTER
+                    || event.getKeyCode() == KeyEvent.KEYCODE_ENTER) {
+                if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                    web.evaluateJavascript(RutubeTvWebNavigation.activate(), result -> {
+                        if ("\"input\"".equals(result) && web != null && web.hasFocus())
+                            ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
+                                    .showSoftInput(web, InputMethodManager.SHOW_IMPLICIT);
+                    });
+                }
+                return true;
+            }
+        }
+        return super.dispatchKeyEvent(event);
     }
 
     private void loadAccountPage() {
@@ -221,7 +268,12 @@ public final class RutubeAccountActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
-        if (web != null && web.canGoBack()) web.goBack();
+        if (!BuildConfig.MOBILE_VARIANT && web != null && web.hasFocus()
+                && openPage != null) {
+            ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
+                    .hideSoftInputFromWindow(web.getWindowToken(), 0);
+            openPage.requestFocus();
+        } else if (web != null && web.canGoBack()) web.goBack();
         else super.onBackPressed();
     }
 
