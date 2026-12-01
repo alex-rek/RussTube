@@ -241,15 +241,32 @@ final class VideoActions {
         intent.putExtra("views", item.views).putExtra("published_at", item.publishedAtMs);
         if (BuildConfig.MOBILE_VARIANT && section != null) {
             org.json.JSONArray related = new org.json.JSONArray();
-            for (VideoItem candidate : section) {
-                if (related.length() >= 20) break;
-                if (candidate.stableKey().equals(item.stableKey())) continue;
+            for (VideoItem candidate : following(item, section)) {
                 try { related.put(VideoJson.encode(candidate)); }
                 catch (Exception ignored) { }
             }
             intent.putExtra("related_items", related.toString());
         }
         activity.startActivity(intent);
+    }
+
+    static java.util.List<VideoItem> following(VideoItem item, java.util.List<VideoItem> section) {
+        java.util.List<VideoItem> result = new java.util.ArrayList<>();
+        if (section == null) return result;
+        int current = -1;
+        for (int i = 0; i < section.size(); i++) {
+            if (section.get(i).stableKey().equals(item.stableKey())) {
+                current = i;
+                break;
+            }
+        }
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        seen.add(item.stableKey());
+        for (int i = current + 1; i < section.size() && result.size() < 20; i++) {
+            VideoItem candidate = section.get(i);
+            if (seen.add(candidate.stableKey())) result.add(candidate);
+        }
+        return result;
     }
 
     static void openOnTv(Activity activity, VideoItem item) {

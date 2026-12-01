@@ -2,11 +2,12 @@ package ru.tubetv.app;
 
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.content.res.ColorStateList;
 import android.net.Uri;
 import android.os.Bundle;
+import android.text.InputType;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.inputmethod.InputMethodManager;
 import android.webkit.CookieManager;
@@ -16,13 +17,14 @@ import android.webkit.WebResourceError;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
-import android.widget.CheckBox;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import org.json.JSONObject;
 
 /** The account owner signs in on RUTUBE's own page; RussTube never reads credentials. */
 public final class RutubeAccountActivity extends Activity {
@@ -35,7 +37,9 @@ public final class RutubeAccountActivity extends Activity {
     private TextView check;
     private TextView signOut;
     private TextView openPage;
-    private CheckBox proxyToggle;
+    private TextView proxyMode;
+    private TextView httpProxySettings;
+    private boolean editingWebInput;
 
     @Override protected void onCreate(Bundle savedState) {
         super.onCreate(savedState);
@@ -65,30 +69,19 @@ public final class RutubeAccountActivity extends Activity {
         TextView close = action("Закрыть", this::finish);
         actions.addView(close, new LinearLayout.LayoutParams(0, dp(52), 1));
         root.addView(actions);
-        proxyToggle = new CheckBox(this);
-        proxyToggle.setText("Использовать прокси для RUTUBE");
-        proxyToggle.setTextColor(TvAppearancePreferences.text(this));
-        proxyToggle.setButtonTintList(ColorStateList.valueOf(TvAppearancePreferences.accent(this)));
-        proxyToggle.setPadding(dp(8), 0, dp(8), 0);
-        NetworkProxy.Config proxy = NetworkProxy.load(this);
-        proxyToggle.setEnabled(proxy.type != java.net.Proxy.Type.DIRECT);
-        proxyToggle.setChecked(proxy.type != java.net.Proxy.Type.DIRECT
-                && NetworkProxy.isSourceEnabled(this, "RUTUBE"));
-        root.addView(proxyToggle);
-        if (proxy.type == java.net.Proxy.Type.DIRECT) {
-            TextView hint = label("Прокси можно настроить в разделе «Сеть».", 12);
-            hint.setTextColor(TvAppearancePreferences.secondary(this));
-            root.addView(hint);
-        }
+        proxyMode = action("", this::chooseProxyMode);
+        root.addView(proxyMode, new LinearLayout.LayoutParams(-1, dp(44)));
+        httpProxySettings = action("Настроить HTTP-прокси для входа  ›", this::editHttpProxy);
+        root.addView(httpProxySettings, new LinearLayout.LayoutParams(-1, dp(44)));
+        TextView proxyHint = label("Прокси для поиска, подборок и видео RUTUBE настраивается отдельно в разделе «Сеть».", 12);
+        proxyHint.setTextColor(TvAppearancePreferences.secondary(this));
+        root.addView(proxyHint);
         if (!BuildConfig.MOBILE_VARIANT) {
             TextView hint = label("Пульт: «Управлять входом» → стрелки для выбора, OK для открытия и ввода, Назад для возврата к кнопкам.", 12);
             hint.setTextColor(TvAppearancePreferences.secondary(this));
             root.addView(hint);
         }
-        proxyToggle.setOnCheckedChangeListener((button, enabled) -> {
-            NetworkProxy.setSourceEnabled(this, "RUTUBE", enabled);
-            if (web != null) loadAccountPage();
-        });
+        updateProxyControls();
         updateStatus();
 
         try { web = new WebView(this); }
@@ -107,6 +100,7 @@ public final class RutubeAccountActivity extends Activity {
         web.setWebViewClient(new WebViewClient() {
             @Override public void onPageFinished(WebView view, String url) {
                 if (!BuildConfig.MOBILE_VARIANT) {
+                    editingWebInput = false;
                     view.evaluateJavascript(RutubeTvWebNavigation.FOCUS_STYLE, null);
                     if (view.hasFocus()) view.evaluateJavascript(
                             RutubeTvWebNavigation.focusFirst(), null);
@@ -125,9 +119,8 @@ public final class RutubeAccountActivity extends Activity {
             }
             @Override public void onReceivedHttpAuthRequest(WebView view, HttpAuthHandler handler,
                                                             String host, String realm) {
-                NetworkProxy.Config proxy = NetworkProxy.load(RutubeAccountActivity.this);
-                if (NetworkProxy.isSourceEnabled(RutubeAccountActivity.this, "RUTUBE")
-                        && RutubeLoginProxy.matchesHttpProxyAuth(proxy, host)) {
+                NetworkProxy.Config proxy = RutubeLoginProxy.config(RutubeAccountActivity.this);
+                if (RutubeLoginProxy.matchesHttpProxyAuth(proxy, host)) {
                     handler.proceed(proxy.user, proxy.password);
                 } else handler.cancel();
             }
@@ -135,7 +128,7 @@ public final class RutubeAccountActivity extends Activity {
                                                   WebResourceError error) {
                 if (!request.isForMainFrame()) return;
                 status.setText("Страница входа не загрузилась: "
-                        + error.getDescription() + ". Проверьте соединение и прокси RUTUBE.");
+                        + error.getDescription() + ". Проверьте соединение и прокси входа.");
             }
         });
         if (!BuildConfig.MOBILE_VARIANT) {
@@ -151,6 +144,7 @@ public final class RutubeAccountActivity extends Activity {
 
     private void focusAccountPage() {
         if (web == null) return;
+        editingWebInput = false;
         web.requestFocus();
         web.evaluateJavascript(RutubeTvWebNavigation.focusFirst(), null);
     }
@@ -170,7 +164,8 @@ public final class RutubeAccountActivity extends Activity {
     }
 
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
-        if (!BuildConfig.MOBILE_VARIANT && web != null && web.hasFocus()) {
+        if (!BuildConfig.MOBILE_VARIANT && web != null && web.hasFocus()
+                && !editingWebInput) {
             if (RutubeTvWebNavigation.isDirection(event.getKeyCode())) {
                 if (event.getAction() == KeyEvent.ACTION_DOWN)
                     moveAccountPageFocus(event.getKeyCode());
@@ -179,11 +174,8 @@ public final class RutubeAccountActivity extends Activity {
             if (event.getKeyCode() == KeyEvent.KEYCODE_DPAD_CENTER
                     || event.getKeyCode() == KeyEvent.KEYCODE_ENTER) {
                 if (event.getAction() == KeyEvent.ACTION_DOWN) {
-                    web.evaluateJavascript(RutubeTvWebNavigation.activate(), result -> {
-                        if ("\"input\"".equals(result) && web != null && web.hasFocus())
-                            ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
-                                    .showSoftInput(web, InputMethodManager.SHOW_IMPLICIT);
-                    });
+                    web.evaluateJavascript(RutubeTvWebNavigation.activate(),
+                            this::activateWebElement);
                 }
                 return true;
             }
@@ -191,10 +183,111 @@ public final class RutubeAccountActivity extends Activity {
         return super.dispatchKeyEvent(event);
     }
 
+    private void activateWebElement(String result) {
+        if (web == null || !web.hasFocus() || result == null || !result.startsWith("{"))
+            return;
+        try {
+            JSONObject target = new JSONObject(result);
+            if (!"input".equals(target.optString("kind"))) return;
+            double x = target.getDouble("x"), y = target.getDouble("y");
+            if (!Double.isFinite(x) || !Double.isFinite(y)
+                    || x < 0 || x > 1 || y < 0 || y > 1) return;
+            WebView page = web;
+            page.requestFocusFromTouch();
+            long now = android.os.SystemClock.uptimeMillis();
+            float touchX = (float) (x * page.getWidth());
+            float touchY = (float) (y * page.getHeight());
+            MotionEvent down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN,
+                    touchX, touchY, 0);
+            MotionEvent up = MotionEvent.obtain(now, now + 40, MotionEvent.ACTION_UP,
+                    touchX, touchY, 0);
+            page.dispatchTouchEvent(down);
+            page.dispatchTouchEvent(up);
+            down.recycle();
+            up.recycle();
+            editingWebInput = true;
+            page.postDelayed(() -> {
+                if (web == page && page.hasFocus())
+                    ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
+                            .showSoftInput(page, InputMethodManager.SHOW_IMPLICIT);
+            }, 120);
+        } catch (Exception ignored) {
+            // The page may have changed between focus and activation.
+        }
+    }
+
     private void loadAccountPage() {
         loginProxy.prepare(this, () -> {
             if (!isFinishing() && !isDestroyed() && web != null) web.loadUrl(ACCOUNT_PAGE);
         }, message -> status.setText(message));
+    }
+
+    private void updateProxyControls() {
+        RutubeLoginProxy.Mode mode = RutubeLoginProxy.mode(this);
+        proxyMode.setText("Прокси входа: " + (mode == RutubeLoginProxy.Mode.DIRECT
+                ? "без прокси" : mode == RutubeLoginProxy.Mode.SHARED
+                ? "общий" : "отдельный HTTP") + "  ›");
+        httpProxySettings.setVisibility(mode == RutubeLoginProxy.Mode.HTTP
+                ? View.VISIBLE : View.GONE);
+    }
+
+    private void chooseProxyMode() {
+        String[] choices = {"Без прокси", "Общий прокси из раздела «Сеть»",
+                "Отдельный HTTP-прокси"};
+        new AlertDialog.Builder(this).setTitle("Прокси для входа RUTUBE")
+                .setSingleChoiceItems(choices, RutubeLoginProxy.mode(this).ordinal(),
+                        (dialog, which) -> {
+                            dialog.dismiss();
+                            RutubeLoginProxy.Mode selected = RutubeLoginProxy.Mode.values()[which];
+                            if (selected == RutubeLoginProxy.Mode.HTTP
+                                    && RutubeLoginProxy.httpConfig(this).type
+                                    == java.net.Proxy.Type.DIRECT) {
+                                editHttpProxy();
+                                return;
+                            }
+                            RutubeLoginProxy.setMode(this, selected);
+                            updateProxyControls();
+                            if (web != null) loadAccountPage();
+                        })
+                .setNegativeButton("Отмена", null).show();
+    }
+
+    private void editHttpProxy() {
+        NetworkProxy.Config current = RutubeLoginProxy.httpConfig(this);
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(20), dp(8), dp(20), dp(8));
+        EditText host = proxyInput("Адрес", current.host, InputType.TYPE_CLASS_TEXT);
+        EditText port = proxyInput("Порт", current.port == 0 ? "" : String.valueOf(current.port),
+                InputType.TYPE_CLASS_NUMBER);
+        EditText user = proxyInput("Логин", current.user, InputType.TYPE_CLASS_TEXT);
+        EditText password = proxyInput("Пароль", current.password,
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        for (EditText field : new EditText[]{host, port, user, password})
+            form.addView(field, new LinearLayout.LayoutParams(-1, dp(52)));
+        new AlertDialog.Builder(this).setTitle("HTTP-прокси только для входа")
+                .setView(form).setNegativeButton("Отмена", null)
+                .setPositiveButton("Сохранить", (dialog, which) -> {
+                    try {
+                        RutubeLoginProxy.saveHttpConfig(this, host.getText().toString(),
+                                Integer.parseInt(port.getText().toString().trim()),
+                                user.getText().toString(), password.getText().toString());
+                        RutubeLoginProxy.setMode(this, RutubeLoginProxy.Mode.HTTP);
+                        updateProxyControls();
+                        if (web != null) loadAccountPage();
+                    } catch (Exception error) {
+                        status.setText("Не удалось сохранить HTTP-прокси: " + error.getMessage());
+                    }
+                }).show();
+    }
+
+    private EditText proxyInput(String hint, String value, int type) {
+        EditText field = new EditText(this);
+        field.setSingleLine(true);
+        field.setHint(hint);
+        field.setInputType(type);
+        field.setText(value);
+        return field;
     }
 
     private void verify(boolean closeOnSuccess) {
@@ -270,6 +363,7 @@ public final class RutubeAccountActivity extends Activity {
     @Override public void onBackPressed() {
         if (!BuildConfig.MOBILE_VARIANT && web != null && web.hasFocus()
                 && openPage != null) {
+            editingWebInput = false;
             ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
                     .hideSoftInputFromWindow(web.getWindowToken(), 0);
             openPage.requestFocus();

@@ -26,7 +26,7 @@ final class RutubeAccountSession {
 
     static String verify(Context context) throws Exception {
         CookieManager.getInstance().flush();
-        HttpURLConnection connection = NetworkProxy.openConnection("RUTUBE", PROFILE_URL);
+        HttpURLConnection connection = RutubeLoginProxy.openConnection(context, PROFILE_URL);
         connection.setConnectTimeout(10000);
         connection.setReadTimeout(10000);
         connection.setInstanceFollowRedirects(false);

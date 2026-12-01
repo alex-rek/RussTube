@@ -11,7 +11,8 @@ final class RutubeTvWebNavigation {
             + "s.textContent=':focus{outline:3px solid #00dce6!important;outline-offset:3px!important}';"
             + "(document.head||document.documentElement).appendChild(s)})()";
 
-    private static final String ELEMENTS = "var root=document.querySelector('[aria-modal=\"true\"]')"
+    private static final String ELEMENTS = "var root=location.hostname==='auth.gid.ru'?document:"
+            + "document.querySelector('[aria-modal=\"true\"]')"
             + "||document.querySelector('dialog[open]')||document;"
             + "var items=Array.prototype.filter.call(root.querySelectorAll("
             + "'a[href],button,input:not([type=hidden]),textarea,select,iframe,"
@@ -30,7 +31,12 @@ final class RutubeTvWebNavigation {
 
     static String focusFirst() {
         return "(function(){" + ELEMENTS
-                + "var e=items.indexOf(document.activeElement)<0?items[0]:document.activeElement;"
+                + "var preferred=location.hostname==='auth.gid.ru'?items.find(function(e){"
+                + "return e.matches('input[type=tel],input[autocomplete=tel],input[inputmode=tel]')"
+                + "})||items.find(function(e){return e.matches('input:not([type=hidden])')})"
+                + ":null;"
+                + "var e=preferred||(items.indexOf(document.activeElement)<0"
+                + "?items[0]:document.activeElement);"
                 + "if(e){e.focus();e.scrollIntoView({block:'center',inline:'nearest'});}"
                 + "return !!e})()";
     }
@@ -58,8 +64,12 @@ final class RutubeTvWebNavigation {
 
     static String activate() {
         return "(function(){var e=document.activeElement;if(!e||e===document.body)"
-                + "return 'none';e.click();"
-                + "return /^(INPUT|TEXTAREA)$/.test(e.tagName)||e.isContentEditable"
-                + "?'input':'clicked'})()";
+                + "return 'none';"
+                + "if(/^(INPUT|TEXTAREA)$/.test(e.tagName)||e.isContentEditable){"
+                + "e.scrollIntoView({block:'center',inline:'nearest'});"
+                + "var r=e.getBoundingClientRect();"
+                + "return {kind:'input',x:(r.left+r.width/2)/innerWidth,"
+                + "y:(r.top+r.height/2)/innerHeight};}"
+                + "e.click();return 'clicked'})()";
     }
 }

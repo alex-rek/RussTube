@@ -25,4 +25,22 @@ public final class RutubeLoginProxyTest {
         assertFalse(RutubeLoginProxy.matchesHttpProxyAuth(new NetworkProxy.Config(
                 Proxy.Type.SOCKS, "proxy.example", 1080, "user", "secret"), "proxy.example"));
     }
+
+    @Test public void loginRoutingIsIndependentOfContentProxy() {
+        NetworkProxy.Config socks = new NetworkProxy.Config(
+                Proxy.Type.SOCKS, "proxy.example", 1080, "", "");
+        NetworkProxy.Config http = new NetworkProxy.Config(
+                Proxy.Type.HTTP, "login.example", 8080, "", "");
+        assertEquals(Proxy.Type.DIRECT, RutubeLoginProxy.selectConfig(
+                RutubeLoginProxy.Mode.DIRECT, socks, http, true).type);
+        assertEquals(Proxy.Type.SOCKS, RutubeLoginProxy.selectConfig(
+                RutubeLoginProxy.Mode.SHARED, socks, http, true).type);
+        assertEquals(Proxy.Type.HTTP, RutubeLoginProxy.selectConfig(
+                RutubeLoginProxy.Mode.HTTP, socks, http, true).type);
+        assertFalse(RutubeLoginProxy.shouldUseCommonProxy(false, socks, true));
+        assertTrue(RutubeLoginProxy.shouldUseCommonProxy(true, socks, true));
+        assertFalse(RutubeLoginProxy.shouldUseCommonProxy(true, socks, false));
+        assertFalse(RutubeLoginProxy.shouldUseCommonProxy(true,
+                new NetworkProxy.Config(Proxy.Type.DIRECT, "", 0, "", ""), true));
+    }
 }

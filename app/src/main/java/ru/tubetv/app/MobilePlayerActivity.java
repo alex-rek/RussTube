@@ -64,6 +64,13 @@ import java.util.concurrent.Executors;
 /** Portrait watch page sharing RussTube's resolver, decoder and local libraries. */
 public final class MobilePlayerActivity extends Activity {
     private static final int CREATE_VIDEO_DOCUMENT = 501;
+    private static final int END_REPEAT = 0;
+    private static final int END_STAY = 1;
+    private static final int END_NEXT = 2;
+    private static final int END_CLOSE = 3;
+    private static final String[] END_ACTIONS = {
+            "Повторить видео", "Остаться в окне", "Воспроизвести следующее",
+            "Закрыть и вернуться к видеокарточкам"};
     private int BACKGROUND;
     private int SECONDARY;
     private int ACCENT;
@@ -97,6 +104,7 @@ public final class MobilePlayerActivity extends Activity {
     private TextView errorText;
     private TextView playButton;
     private TextView fullscreenButton;
+    private TextView endActionButton;
     private TextView captionsButton;
     private TextView captionText;
     private TextView aspectButton;
@@ -139,6 +147,7 @@ public final class MobilePlayerActivity extends Activity {
     private long resumePosition;
     private long knownDuration;
     private long lastSaved;
+    private int endAction;
 
     @Override protected void onCreate(Bundle state) {
         if (TvAppearancePreferences.theme(this) == 2) setTheme(R.style.AppThemeLight);
@@ -149,6 +158,7 @@ public final class MobilePlayerActivity extends Activity {
         surfaceColor = TvAppearancePreferences.surface(this);
         primary = TvAppearancePreferences.text(this);
         landscapeFullscreen = !isTabletLandscape();
+        endAction = StateStore.mobileEndAction(this);
         if (state != null) {
             portraitFullscreen = state.getBoolean("portrait_fullscreen", false);
             landscapeFullscreen = state.getBoolean("landscape_fullscreen", landscapeFullscreen);
@@ -299,6 +309,10 @@ public final class MobilePlayerActivity extends Activity {
         aspectButton = addControl(controlRow, "Авто", this::cycleAspect);
         aspectButton.setTextSize(12);
         updateAspectButton();
+        endActionButton = addControl(controlRow, "⋯", this::chooseEndAction);
+        endActionButton.setTextSize(23);
+        updateEndActionButton();
+        endActionButton.setVisibility(video.isLive ? View.GONE : View.VISIBLE);
         fullscreenButton = addControl(controlRow, "⛶", this::toggleFullscreen);
         fullscreenButton.setTextSize(26);
         fullscreenButton.setContentDescription("На весь экран");
@@ -723,13 +737,11 @@ public final class MobilePlayerActivity extends Activity {
                     } else if (state == Player.STATE_ENDED) {
                         if (video.isLive && liveRetries < liveRetryLimit()) {
                             scheduleLiveRetry();
-                        } else if (isFullscreen()) {
-                            saveProgress();
-                            finish();
                         } else {
                             if (video.isLive) TvChannelStore.playbackStatus(
                                     MobilePlayerActivity.this, video, TvChannelStore.Status.PAUSED);
-                            showControls();
+                            if (video.isLive) showControls();
+                            else handleVideoEnd();
                         }
                     }
                 }
@@ -808,6 +820,45 @@ public final class MobilePlayerActivity extends Activity {
         loading.setVisibility(View.GONE);
         errorText.setVisibility(View.VISIBLE);
         errorText.setText(text + "\nОткройте видео на платформе кнопкой ↗");
+    }
+
+    private void chooseEndAction() {
+        new AlertDialog.Builder(this).setTitle("После окончания видео")
+                .setSingleChoiceItems(END_ACTIONS, endAction, (dialog, selected) -> {
+                    if (selected == END_NEXT && relatedVideos.isEmpty()) {
+                        Toast.makeText(this, "В «Далее» пока нет следующего видео",
+                                Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    endAction = selected;
+                    StateStore.saveMobileEndAction(this, selected);
+                    updateEndActionButton();
+                    dialog.dismiss();
+                }).setNegativeButton("Отмена", null).show();
+    }
+
+    private void updateEndActionButton() {
+        if (endActionButton == null) return;
+        endActionButton.setText(endAction == END_REPEAT ? "↻" : endAction == END_NEXT
+                ? "⇥" : endAction == END_CLOSE ? "×" : "⋯");
+        endActionButton.setContentDescription("После окончания видео: " + END_ACTIONS[endAction]);
+    }
+
+    private void handleVideoEnd() {
+        saveProgress();
+        if (endAction == END_REPEAT && player != null) {
+            resumePosition = 0;
+            vodRefreshAttempted = false;
+            player.seekTo(0);
+            player.play();
+        } else if (endAction == END_NEXT && !relatedVideos.isEmpty()) {
+            VideoActions.play(this, relatedVideos.get(0), relatedVideos);
+            finish();
+        } else if (endAction == END_CLOSE) {
+            finish();
+        } else {
+            showControls();
+        }
     }
 
     private void scheduleLiveRetry() {

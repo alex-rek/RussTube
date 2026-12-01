@@ -54,6 +54,15 @@ final class StateStore {
         prefs(context).edit().putFloat("playback_speed", speed).apply();
     }
 
+    static void saveMobileEndAction(Context context, int action) {
+        prefs(context).edit().putInt("mobile_end_action", action).apply();
+    }
+
+    static int mobileEndAction(Context context) {
+        int action = prefs(context).getInt("mobile_end_action", 1);
+        return action >= 0 && action <= 3 ? action : 1;
+    }
+
     static void markSearch(Context context) {
         prefs(context).edit().putString("screen", "search").apply();
     }

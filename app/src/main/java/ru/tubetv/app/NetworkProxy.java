@@ -88,12 +88,19 @@ final class NetworkProxy {
     }
 
     static HttpURLConnection openConnection(String source, String address) throws IOException {
-        URL url = new URL(address);
         Context context = appContext;
         Config config = context == null ? null : load(context);
+        if (context != null && source != null && !isSourceEnabled(context, source))
+            config = null;
+        return openConnectionWithConfig(config, address);
+    }
+
+    static HttpURLConnection openConnectionWithConfig(Config config, String address)
+            throws IOException {
+        URL url = new URL(address);
+        Context context = appContext;
         HttpURLConnection connection;
-        if (config == null || config.type == Proxy.Type.DIRECT
-                || (source != null && !isSourceEnabled(context, source))) {
+        if (config == null || config.type == Proxy.Type.DIRECT) {
             connection = (HttpURLConnection) url.openConnection(Proxy.NO_PROXY);
         } else if (config.type == Proxy.Type.HTTP && !config.user.isEmpty()) {
             connection = new AuthenticatedHttpProxyConnection(url, config);
@@ -209,7 +216,7 @@ final class NetworkProxy {
         return generator.generateKey();
     }
 
-    private static String encryptPassword(String password) throws Exception {
+    static String encryptPassword(String password) throws Exception {
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.ENCRYPT_MODE, passwordKey());
         cipher.updateAAD(PASSWORD_CONTEXT);
@@ -221,7 +228,7 @@ final class NetworkProxy {
         return Base64.encodeToString(envelope, Base64.NO_WRAP);
     }
 
-    private static String decryptPassword(String stored) throws Exception {
+    static String decryptPassword(String stored) throws Exception {
         byte[] envelope = Base64.decode(stored, Base64.NO_WRAP);
         if (envelope.length < 12 + 16) throw new IllegalArgumentException("Invalid password data");
         byte[] iv = java.util.Arrays.copyOfRange(envelope, 0, 12);
