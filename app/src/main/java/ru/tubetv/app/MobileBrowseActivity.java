@@ -128,6 +128,7 @@ public final class MobileBrowseActivity extends Activity {
     private LinearLayout actions;
     private HorizontalScrollView actionsScroller;
     private LinearLayout sortRow;
+    private LinearLayout summaryRow;
     private TextView sortButton;
     private HorizontalScrollView topics;
     private EditText query;
@@ -148,6 +149,10 @@ public final class MobileBrowseActivity extends Activity {
     private int listScrollState = AbsListView.OnScrollListener.SCROLL_STATE_IDLE;
     private int lastVisiblePosition = -1;
     private int lastVisibleTop;
+    private float lastTouchRawY;
+    private int pendingFingerScroll;
+    private float chromeToggleRawY;
+    private boolean chromeToggledThisGesture;
 
     @Override protected void onCreate(Bundle state) {
         if (TvAppearancePreferences.theme(this) == 2) setTheme(R.style.AppThemeLight);
@@ -325,19 +330,23 @@ public final class MobileBrowseActivity extends Activity {
         actionsScroller.setHorizontalScrollBarEnabled(false);
         actionsScroller.addView(actions);
         topChrome.addView(actionsScroller, size(-1, 49));
+        summaryRow = new LinearLayout(this);
+        summaryRow.setGravity(Gravity.CENTER_VERTICAL);
         sortRow = new LinearLayout(this);
         sortRow.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-        sortRow.setPadding(dp(16), 0, dp(16), 0);
+        sortRow.setPadding(0, 0, dp(16), 0);
         sortButton = label("", 13, primary);
         sortButton.setGravity(Gravity.CENTER);
         sortButton.setPadding(dp(14), 0, dp(14), 0);
         sortButton.setBackground(round(PANEL, 12));
         sortButton.setOnClickListener(v -> chooseSort());
         sortRow.addView(sortButton, size(-2, 38));
-        topChrome.addView(sortRow, size(-1, 48));
         status = label("", 12, SECONDARY);
-        status.setPadding(dp(16), 0, dp(16), 0);
-        topChrome.addView(status, size(-1, 28));
+        status.setGravity(Gravity.CENTER_VERTICAL);
+        status.setPadding(dp(16), 0, dp(8), 0);
+        summaryRow.addView(status, new LinearLayout.LayoutParams(0, dp(38), 1));
+        summaryRow.addView(sortRow, size(-2, 48));
+        topChrome.addView(summaryRow, size(-1, 48));
 
         FrameLayout feed = new FrameLayout(this);
         list = new GridView(this);
@@ -355,19 +364,27 @@ public final class MobileBrowseActivity extends Activity {
             @Override public void onScrollStateChanged(AbsListView view, int state) {
                 listScrollState = state;
                 lastVisiblePosition = -1;
-                if (state != SCROLL_STATE_TOUCH_SCROLL) scrollDistance = 0;
+                if (state != SCROLL_STATE_TOUCH_SCROLL) {
+                    scrollDistance = 0;
+                    pendingFingerScroll = 0;
+                    chromeToggledThisGesture = false;
+                }
             }
             @Override public void onScroll(AbsListView view, int first, int count, int total) {
                 if (count <= 0) return;
                 View firstCard = view.getChildAt(0);
                 if (firstCard != null) {
                     int top = firstCard.getTop();
-                    // A finger held still must not move the panels. Observe the list's consumed
-                    // scroll instead of raw touch motion, which can change during chrome relayout.
+                    int consumed = lastVisibleTop - top;
+                    // A chrome relayout can move the list while the finger is stationary.
+                    // Count only scrolling in the direction of a fresh touch movement.
                     if (listScrollState == SCROLL_STATE_TOUCH_SCROLL
                             && lastVisiblePosition == first
+                            && Integer.signum(consumed) == Integer.signum(pendingFingerScroll)
+                            && Math.abs(consumed) <= Math.abs(pendingFingerScroll) + dp(2)
                             && (chromeAnimator == null || !chromeAnimator.isRunning()))
-                        onCardScroll(lastVisibleTop - top);
+                        onCardScroll(consumed);
+                    pendingFingerScroll = 0;
                     lastVisiblePosition = first;
                     lastVisibleTop = top;
                 }
@@ -382,19 +399,28 @@ public final class MobileBrowseActivity extends Activity {
             if (page == Page.SETTINGS) return false;
             if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
                 scrollDistance = 0;
+                pendingFingerScroll = 0;
+                lastTouchRawY = event.getRawY();
+                chromeToggledThisGesture = false;
                 pullStartY = event.getY();
                 pullFromTop = list.getFirstVisiblePosition() == 0
                         && (list.getChildCount() == 0 || list.getChildAt(0).getTop()
                         >= list.getPaddingTop());
             } else if (event.getActionMasked() == MotionEvent.ACTION_MOVE) {
+                pendingFingerScroll = Math.round(lastTouchRawY - event.getRawY());
+                lastTouchRawY = event.getRawY();
                 if (pullFromTop && event.getY() - pullStartY > dp(18)) setChromeHidden(false);
             } else if (event.getActionMasked() == MotionEvent.ACTION_UP) {
                 if (pullFromTop && event.getY() - pullStartY > dp(110)) refresh();
                 pullFromTop = false;
                 scrollDistance = 0;
+                pendingFingerScroll = 0;
+                chromeToggledThisGesture = false;
             } else if (event.getActionMasked() == MotionEvent.ACTION_CANCEL) {
                 pullFromTop = false;
                 scrollDistance = 0;
+                pendingFingerScroll = 0;
+                chromeToggledThisGesture = false;
             }
             return false;
         });
@@ -1122,6 +1148,12 @@ public final class MobileBrowseActivity extends Activity {
 
     private void setChromeHidden(boolean hidden) {
         if (chromeHidden == hidden) return;
+        if (listScrollState == AbsListView.OnScrollListener.SCROLL_STATE_TOUCH_SCROLL) {
+            if (chromeToggledThisGesture
+                    && Math.abs(lastTouchRawY - chromeToggleRawY) < dp(48)) return;
+            chromeToggleRawY = lastTouchRawY;
+            chromeToggledThisGesture = true;
+        }
         chromeHidden = hidden;
         if (chromeAnimator != null) chromeAnimator.cancel();
         float start = chromeHiddenFraction;
@@ -1189,6 +1221,11 @@ public final class MobileBrowseActivity extends Activity {
                 ? View.VISIBLE : View.GONE);
         status.setVisibility(landscape && !tabletLandscape || page == Page.SETTINGS
                 ? View.GONE : View.VISIBLE);
+        summaryRow.setVisibility(sortRow.getVisibility() == View.GONE
+                && status.getVisibility() == View.GONE ? View.GONE : View.VISIBLE);
+        summaryRow.getLayoutParams().height = sortRow.getVisibility() == View.VISIBLE
+                ? dp(48) : dp(28);
+        summaryRow.requestLayout();
         navigation.setVisibility(landscape ? View.GONE : View.VISIBLE);
         tabletRail.setVisibility(tabletLandscape ? View.VISIBLE : View.GONE);
         ViewCompat.requestApplyInsets(layoutRoot);
