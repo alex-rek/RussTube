@@ -144,8 +144,10 @@ public final class MobileBrowseActivity extends Activity {
     private ValueAnimator chromeAnimator;
     private float chromeHiddenFraction;
     private boolean chromeHidden;
-    private float lastTouchRawY;
     private int scrollDistance;
+    private int listScrollState = AbsListView.OnScrollListener.SCROLL_STATE_IDLE;
+    private int lastVisiblePosition = -1;
+    private int lastVisibleTop;
 
     @Override protected void onCreate(Bundle state) {
         if (TvAppearancePreferences.theme(this) == 2) setTheme(R.style.AppThemeLight);
@@ -351,10 +353,24 @@ public final class MobileBrowseActivity extends Activity {
         list.setAdapter(adapter);
         list.setOnScrollListener(new AbsListView.OnScrollListener() {
             @Override public void onScrollStateChanged(AbsListView view, int state) {
-                if (state == SCROLL_STATE_IDLE) scrollDistance = 0;
+                listScrollState = state;
+                lastVisiblePosition = -1;
+                if (state != SCROLL_STATE_TOUCH_SCROLL) scrollDistance = 0;
             }
             @Override public void onScroll(AbsListView view, int first, int count, int total) {
                 if (count <= 0) return;
+                View firstCard = view.getChildAt(0);
+                if (firstCard != null) {
+                    int top = firstCard.getTop();
+                    // A finger held still must not move the panels. Observe the list's consumed
+                    // scroll instead of raw touch motion, which can change during chrome relayout.
+                    if (listScrollState == SCROLL_STATE_TOUCH_SCROLL
+                            && lastVisiblePosition == first
+                            && (chromeAnimator == null || !chromeAnimator.isRunning()))
+                        onCardScroll(lastVisibleTop - top);
+                    lastVisiblePosition = first;
+                    lastVisibleTop = top;
+                }
                 int width = list.getColumnWidth();
                 if (width <= 0) width = Math.max(dp(180), getResources().getDisplayMetrics().widthPixels - dp(28));
                 for (int i = first + count; i < Math.min(items.size(), first + count + 4); i++)
@@ -365,16 +381,12 @@ public final class MobileBrowseActivity extends Activity {
         list.setOnTouchListener((view, event) -> {
             if (page == Page.SETTINGS) return false;
             if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
-                lastTouchRawY = event.getRawY();
                 scrollDistance = 0;
                 pullStartY = event.getY();
                 pullFromTop = list.getFirstVisiblePosition() == 0
                         && (list.getChildCount() == 0 || list.getChildAt(0).getTop()
                         >= list.getPaddingTop());
             } else if (event.getActionMasked() == MotionEvent.ACTION_MOVE) {
-                int delta = Math.round(lastTouchRawY - event.getRawY());
-                lastTouchRawY = event.getRawY();
-                onCardScroll(delta);
                 if (pullFromTop && event.getY() - pullStartY > dp(18)) setChromeHidden(false);
             } else if (event.getActionMasked() == MotionEvent.ACTION_UP) {
                 if (pullFromTop && event.getY() - pullStartY > dp(110)) refresh();
