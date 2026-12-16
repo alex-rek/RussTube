@@ -2,6 +2,7 @@ package ru.tubetv.app;
 
 import android.content.Context;
 import android.net.Uri;
+import android.os.Build;
 
 import androidx.annotation.OptIn;
 import androidx.media3.common.AudioAttributes;
@@ -59,22 +60,8 @@ final class PlaybackEngineFactory {
                             boolean trafficMode, int targetHeight, boolean audioOnly,
                             boolean live) {
         DeviceCapabilities capabilities = DeviceCapabilities.get();
-        MediaCodecSelector selector = (mimeType, secure, tunneling) -> {
-            List<MediaCodecInfo> available = MediaCodecSelector.DEFAULT.getDecoderInfos(mimeType, secure, tunneling);
-            if (!mimeType.startsWith("video/") && !mimeType.startsWith("audio/")) return available;
-            List<MediaCodecInfo> hardware = new ArrayList<>();
-            for (MediaCodecInfo codec : available) {
-                if (codec.hardwareAccelerated && !codec.softwareOnly) hardware.add(codec);
-            }
-            if (mimeType.startsWith("video/")) {
-                return capabilities.supportsHardware(mimeType) ? hardware : new ArrayList<>();
-            }
-            // Some TV hardware AAC decoders accept mono only. Audio may fall back;
-            // software video is never included in the selector's result.
-            List<MediaCodecInfo> ordered = new ArrayList<>(hardware);
-            for (MediaCodecInfo codec : available) if (!hardware.contains(codec)) ordered.add(codec);
-            return ordered;
-        };
+        boolean x86 = isX86();
+        MediaCodecSelector selector = codecSelector(capabilities, x86);
         ExoPlayer player = new ExoPlayer.Builder(context)
                 .setRenderersFactory(new DefaultRenderersFactory(context)
                         .setMediaCodecSelector(selector).setEnableDecoderFallback(true))
@@ -93,6 +80,8 @@ final class PlaybackEngineFactory {
             int height = targetHeight > 0 ? targetHeight : 144;
             int width = height == 240 ? 426 : (height * 16 + 8) / 9;
             tracks.setMaxVideoSize(width, height).setForceHighestSupportedBitrate(true);
+        } else if (x86 && capabilities.hardwareVideoMimes().isEmpty()) {
+            tracks.setMaxVideoSize(1280, 720).setForceHighestSupportedBitrate(true);
         } else {
             tracks.setMaxVideoSize(3840, 2160).setForceHighestSupportedBitrate(true);
         }
@@ -101,6 +90,34 @@ final class PlaybackEngineFactory {
                 .setContentType(audioOnly ? C.AUDIO_CONTENT_TYPE_MUSIC : C.AUDIO_CONTENT_TYPE_MOVIE)
                 .build(), true);
         return player;
+    }
+
+    static MediaCodecSelector codecSelector(DeviceCapabilities capabilities, boolean x86) {
+        return (mimeType, secure, tunneling) -> {
+            List<MediaCodecInfo> available = MediaCodecSelector.DEFAULT.getDecoderInfos(mimeType, secure, tunneling);
+            if (!mimeType.startsWith("video/") && !mimeType.startsWith("audio/")) return available;
+            List<MediaCodecInfo> hardware = new ArrayList<>();
+            for (MediaCodecInfo codec : available) {
+                if (codec.hardwareAccelerated && !codec.softwareOnly) hardware.add(codec);
+            }
+            if (mimeType.startsWith("video/")) {
+                if (capabilities.supportsHardware(mimeType) && !hardware.isEmpty())
+                    return hardware;
+                // Android x86 installations commonly expose only software video codecs.
+                return x86 ? available : new ArrayList<>();
+            }
+            // Some TV hardware AAC decoders accept mono only. Audio may fall back;
+            // software video is never included in the selector's result.
+            List<MediaCodecInfo> ordered = new ArrayList<>(hardware);
+            for (MediaCodecInfo codec : available) if (!hardware.contains(codec)) ordered.add(codec);
+            return ordered;
+        };
+    }
+
+    private static boolean isX86() {
+        if (Build.SUPPORTED_ABIS.length == 0) return false;
+        String abi = Build.SUPPORTED_ABIS[0];
+        return abi.equals("x86") || abi.equals("x86_64");
     }
 
     static MediaItem mediaItem(String url, String mimeType) {
